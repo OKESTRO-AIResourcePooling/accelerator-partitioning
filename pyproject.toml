@@ -24,6 +24,9 @@ dev = ["pytest>=7"]
 [project.urls]
 Homepage = "https://github.com/OKESTRO-AIResourcePooling/accelerator-partitioning"
 
+[project.scripts]
+okestro-partition = "okestro_partition.__main__:main"
+
 [tool.setuptools]
 packages = ["okestro_partition"]
 
