@@ -80,3 +80,12 @@ def test_table_aligns_wide_characters():
     # 둘째 열은 한글(폭 2)이 섞여도 같은 화면 위치에서 시작한다
     starts = [_width(lines[0][:lines[0].index("값")]), _width(lines[2][:lines[2].index("1")]), _width(lines[3][:lines[3].index("22")])]
     assert len(set(starts)) == 1 and starts[0] == 12
+
+
+def test_slice_latency_samples_are_smoothed(tmp_path, capsys):
+    base = {"name": "serve", "priority": "normal", "requested_share": 0.8, "slo_ms": 50, "kernel_ms": 0.5}
+    raw = json.loads(run(tmp_path, capsys, "slice", {"latency_alpha": 1.0, "workloads": [dict(base, latency_samples=[10, 45])]}, "--json"))
+    smooth = json.loads(run(tmp_path, capsys, "slice", {"latency_alpha": 0.2, "workloads": [dict(base, latency_samples=[10, 45])]}, "--json"))
+    # 평활 없이는 마지막 45ms 로 여유 10% → 짧은 슬라이스, 평활하면 17ms 로 여유 66%
+    assert raw["decisions"][0]["reason"] == "slo margin 10%" and smooth["decisions"][0]["reason"] == "slo margin 66%"
+    assert smooth["decisions"][0]["slice_ms"] > raw["decisions"][0]["slice_ms"]

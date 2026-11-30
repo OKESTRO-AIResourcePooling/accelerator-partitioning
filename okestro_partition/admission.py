@@ -77,12 +77,16 @@ def adaptive_slice(w: WorkloadProfile, share: float, period_ms: float = PERIOD_M
 class AdmissionController:
     """우선순위별 어드미션과 시간 비율 배분."""
 
-    def __init__(self, capacity: float = 1.0, overcommit: float = 1.0, reserve_urgent: float = 0.2):
+    def __init__(self, capacity: float = 1.0, overcommit: float = 1.0, reserve_urgent: float = 0.2, latency_alpha: float = 0.3):
+        if not 0.0 < latency_alpha <= 1.0:
+            raise ValueError("latency_alpha must be in (0, 1]")
         self.capacity = capacity               # 분배 가능한 시간 비율 합
         self.overcommit = overcommit           # 허용 오버커밋 배율
         self.reserve_urgent = reserve_urgent   # 긴급 워크로드용 예약 비율
+        self.latency_alpha = latency_alpha     # 관측 지연 지수 가중 이동 평균(EWMA)의 새 값 가중치 (1.0 이면 평활 없음)
         self.workloads: Dict[str, WorkloadProfile] = {}
         self.rejected: List[str] = []
+        self._observed: Dict[str, int] = {}    # 워크로드별 관측 횟수
 
     def admit(self, w: WorkloadProfile) -> bool:
         """요청 비율 합이 capacity × overcommit 을 넘으면 거절한다. 긴급은 예약분을 쓸 수 있다."""
@@ -97,7 +101,23 @@ class AdmissionController:
         return True
 
     def remove(self, name: str) -> Optional[WorkloadProfile]:
+        self._observed.pop(name, None)
         return self.workloads.pop(name, None)
+
+    def observe(self, name: str, latency_ms: float, alpha: Optional[float] = None) -> float:
+        """응답시간 관측값을 지수 가중 이동 평균으로 반영하고 평활된 값을 돌려준다.
+
+        관측 지연이 한두 번 튀어도 SLO 여유와 타임 슬라이스가 주기마다 크게 오르내리지 않게 한다.
+        첫 관측은 그대로 쓰고, 이후에는 `a × 새 값 + (1 − a) × 이전 값`(a = alpha, 기본은 latency_alpha)이다.
+        """
+        w = self.workloads[name]
+        a = self.latency_alpha if alpha is None else alpha
+        if not 0.0 < a <= 1.0:
+            raise ValueError("alpha must be in (0, 1]")
+        n = self._observed.get(name, 0)
+        w.observed_latency_ms = latency_ms if n == 0 else a * latency_ms + (1.0 - a) * w.observed_latency_ms
+        self._observed[name] = n + 1
+        return w.observed_latency_ms
 
     def decide(self, period_ms: float = PERIOD_MS) -> List[SliceDecision]:
         """확정 비율: 요청 비율 × 우선순위 가중을 정규화하되 합이 capacity 를 넘으면 같은 배율로 축소.

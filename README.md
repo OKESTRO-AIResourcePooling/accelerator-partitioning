@@ -62,6 +62,15 @@ for d in ac.decide():
     print(d.name, d.share, d.slice_ms, d.budget_ms)  # 시간 비율, 슬라이스(ms), 주기당 사용 가능 시간(ms)
 ```
 
+관측 응답시간은 `observe()`로 넣으면 지수 가중 이동 평균(EWMA, 기본 새 값 가중치 `latency_alpha=0.3`)으로 평활해 SLO 여유를 계산합니다.
+응답시간이 주기마다 10ms와 45ms를 오가는 경우(SLO 50ms, 커널 0.5ms), 평활 없이는 슬라이스가 1.0ms와 6.5ms 사이를 오가지만 `latency_alpha=0.2`에서는 3.5~4.5ms 안에 머뭅니다.
+명령행 입력에서는 워크로드마다 `"latency_samples": [...]`로 관측값을 줄 수 있습니다.
+
+```python
+for x in (10, 45, 12, 44):
+    ac.observe("serve", x)     # 평활된 관측 지연이 다음 decide()에 쓰인다
+```
+
 ## 3. NPU 처리 요소(PE) 블록 할당
 
 NPU의 PE는 1·2·4·8개 블록으로만, 블록 크기의 배수 위치에만 나눌 수 있다는 제약을 따릅니다.

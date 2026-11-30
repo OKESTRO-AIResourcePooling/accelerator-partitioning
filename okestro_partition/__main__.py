@@ -72,11 +72,13 @@ def _priority(v) -> Priority:
 
 def run_slice(cfg: dict) -> dict:
     ac = AdmissionController(capacity=float(cfg.get("capacity", 1.0)), overcommit=float(cfg.get("overcommit", 1.0)),
-                             reserve_urgent=float(cfg.get("reserve_urgent", 0.2)))
+                             reserve_urgent=float(cfg.get("reserve_urgent", 0.2)), latency_alpha=float(cfg.get("latency_alpha", 0.3)))
     for w in cfg.get("workloads", []):
-        ac.admit(WorkloadProfile(w["name"], _priority(w.get("priority", "normal")), float(w.get("requested_share", 0.25)),
-                                 None if w.get("slo_ms") is None else float(w["slo_ms"]), float(w.get("kernel_ms", 1.0)),
-                                 float(w.get("observed_latency_ms", 0.0))))
+        ok = ac.admit(WorkloadProfile(w["name"], _priority(w.get("priority", "normal")), float(w.get("requested_share", 0.25)),
+                                      None if w.get("slo_ms") is None else float(w["slo_ms"]), float(w.get("kernel_ms", 1.0)),
+                                      float(w.get("observed_latency_ms", 0.0))))
+        for x in (w.get("latency_samples") or []) if ok else []:    # 관측 지연 기록 → EWMA 평활
+            ac.observe(w["name"], float(x))
     decisions = ac.decide(float(cfg.get("period_ms", 10.0)))
     return {**ac.snapshot(), "decisions": [asdict(d) for d in decisions]}
 

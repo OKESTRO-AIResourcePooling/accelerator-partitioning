@@ -86,3 +86,38 @@ def test_slice_stays_integer_multiple_of_kernel_under_caps():
 def test_kernel_longer_than_budget_uses_budget():
     d = adaptive_slice(WorkloadProfile("long", kernel_ms=6.0), 0.4)     # 예산 4ms < 커널 6ms
     assert d.slice_ms == 4.0
+
+
+def test_observe_ewma():
+    ac = AdmissionController(latency_alpha=0.5)
+    ac.admit(WorkloadProfile("s", Priority.NORMAL, 0.5, slo_ms=50, kernel_ms=0.5))
+    assert ac.observe("s", 40) == 40                  # 첫 관측은 그대로
+    assert ac.observe("s", 20) == pytest.approx(30)   # 0.5 × 20 + 0.5 × 40
+    assert ac.observe("s", 0, alpha=1.0) == 0          # alpha 1.0 이면 평활 없음
+    with pytest.raises(ValueError):
+        ac.observe("s", 10, alpha=0)
+    with pytest.raises(ValueError):
+        AdmissionController(latency_alpha=1.5)
+    ac.remove("s")
+    ac.admit(WorkloadProfile("s", Priority.NORMAL, 0.5, slo_ms=50, kernel_ms=0.5))
+    assert ac.observe("s", 12) == 12                   # 다시 받아들이면 처음부터
+
+
+def slice_series(alpha, latencies):
+    ac = AdmissionController(latency_alpha=alpha)
+    assert ac.admit(WorkloadProfile("s", Priority.NORMAL, 0.8, slo_ms=50, kernel_ms=0.5))
+    out = []
+    for x in latencies:
+        ac.observe("s", x)
+        out.append(ac.decide()[0].slice_ms)
+    return out
+
+
+def test_ewma_damps_slice_oscillation():
+    spiky = [10, 45] * 15                              # 응답시간이 주기마다 튀는 경우
+    raw = slice_series(1.0, spiky)[10:]
+    smooth = slice_series(0.2, spiky)[10:]
+    assert max(raw) - min(raw) >= 5.0                  # 평활 없이는 1.0ms ↔ 6.5ms 를 오간다
+    assert max(smooth) - min(smooth) <= 1.0
+    # 평균 수준은 비슷하게 유지된다(지연 평균 27.5ms 근처의 여유)
+    assert abs(sum(raw) / len(raw) - sum(smooth) / len(smooth)) < 1.0
