@@ -59,3 +59,30 @@ def test_slice_follows_slo_margin_and_throughput():
 def test_budget_per_control_period():
     d = adaptive_slice(WorkloadProfile("w", kernel_ms=0.5), 0.25, period_ms=10.0)
     assert d.budget_ms == 2.5 and d.slice_ms <= 2.5
+
+
+def is_multiple(x, k):
+    return abs(x / k - round(x / k)) < 1e-6
+
+
+def test_slice_stays_integer_multiple_of_kernel_under_caps():
+    # 처리량 지향 목표 8ms, 커널 3ms: 최대 슬라이스 8ms 안의 가장 큰 정수배는 6ms
+    d = adaptive_slice(WorkloadProfile("t", kernel_ms=3.0), 1.0)
+    assert d.slice_ms == 6.0
+    # 주기당 예산 5ms(비율 0.5)에 걸릴 때도 커널 1.5ms의 정수배 4.5ms
+    d = adaptive_slice(WorkloadProfile("b", kernel_ms=1.5), 0.5)
+    assert d.slice_ms == 4.5 and d.slice_ms <= d.budget_ms
+    # SLO 여유가 없어 목표가 하한(0.5ms)일 때 커널 0.4ms → 하한 이상의 가장 작은 정수배 0.8ms
+    d = adaptive_slice(WorkloadProfile("s", slo_ms=10, kernel_ms=0.4, observed_latency_ms=12), 1.0)
+    assert d.slice_ms == 0.8
+    for kernel in (0.3, 0.7, 1.1, 2.3, 3.7):
+        for share in (0.3, 0.6, 1.0):
+            d = adaptive_slice(WorkloadProfile("w", kernel_ms=kernel), share)
+            if kernel > d.budget_ms:          # 정수배가 들어갈 자리가 없는 경우는 아래 시험에서 본다
+                continue
+            assert is_multiple(d.slice_ms, kernel) and MIN_SLICE_MS <= d.slice_ms <= min(MAX_SLICE_MS, d.budget_ms) + 1e-9
+
+
+def test_kernel_longer_than_budget_uses_budget():
+    d = adaptive_slice(WorkloadProfile("long", kernel_ms=6.0), 0.4)     # 예산 4ms < 커널 6ms
+    assert d.slice_ms == 4.0

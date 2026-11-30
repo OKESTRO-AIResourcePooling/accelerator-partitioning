@@ -9,6 +9,7 @@ Overcommit 상황에서는 모든 워크로드의 시간 비율을 같은 배율
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Dict, List, Optional
@@ -48,7 +49,8 @@ class SliceDecision:
 def adaptive_slice(w: WorkloadProfile, share: float, period_ms: float = PERIOD_MS) -> SliceDecision:
     """SLO 여유·커널 실행 시간 기반 타임 슬라이스.
 
-    - 슬라이스는 커널 실행 시간의 정수배로 두어 커널이 중간에 끊기지 않게 한다.
+    - 슬라이스는 커널 실행 시간의 정수배로 두어 커널이 중간에 끊기지 않게 한다. 최대 슬라이스나 제어 주기당
+      예산에 걸려도 그 안의 가장 큰 정수배를 쓴다(상·하한 사이에 정수배가 없을 때만 한계값).
     - SLO 여유(slo − 관측 지연)가 작을수록 슬라이스를 짧게 해 응답성을 높이고, 여유가 크면 길게 해 문맥 전환을 줄인다.
     - 처리량 지향(slo 없음) 워크로드는 긴 슬라이스를 쓴다.
     """
@@ -62,8 +64,13 @@ def adaptive_slice(w: WorkloadProfile, share: float, period_ms: float = PERIOD_M
         ratio = min(margin / w.slo_ms, 1.0) if w.slo_ms > 0 else 1.0
         target = MIN_SLICE_MS + (MAX_SLICE_MS - MIN_SLICE_MS) * ratio
         reason = f"slo margin {ratio:.0%}"
-    slice_ms = max(k, round(target / k) * k)
-    slice_ms = max(MIN_SLICE_MS, min(slice_ms, MAX_SLICE_MS, budget if budget > 0 else MIN_SLICE_MS))
+    cap = min(MAX_SLICE_MS, budget if budget > 0 else MIN_SLICE_MS)
+    n_lo = math.ceil(MIN_SLICE_MS / k - 1e-9)       # 하한 이상이 되는 가장 작은 정수배
+    n_hi = math.floor(cap / k + 1e-9)               # 상한(최대 슬라이스·주기당 예산) 안의 가장 큰 정수배
+    if n_lo <= n_hi:
+        slice_ms = min(max(round(target / k), n_lo), n_hi) * k
+    else:                                           # 상·하한 사이에 정수배가 없으면(커널이 예산보다 김) 한계값
+        slice_ms = max(MIN_SLICE_MS, min(max(k, round(target / k) * k), cap))
     return SliceDecision(w.name, round(share, 6), round(slice_ms, 3), round(budget, 3), reason)
 
 
