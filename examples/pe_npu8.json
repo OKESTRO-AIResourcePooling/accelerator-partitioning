@@ -1,0 +1,9 @@
+{
+  "total_pe": 8,
+  "mode": "pack",
+  "requests": [
+    {"workload": "serve", "pe": 4, "value": 3},
+    {"workload": "train", "pe": 4, "value": 2},
+    {"workload": "probe", "pe": 2, "value": 1}
+  ]
+}

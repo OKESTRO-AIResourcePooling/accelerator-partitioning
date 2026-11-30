@@ -1,0 +1,13 @@
+{
+  "overcommit": 1.35,
+  "devices": [
+    {"id": "gpu0", "kind": "gpu", "sm_count": 178, "memory_mib": 98304},
+    {"id": "npu0", "kind": "npu", "pe_count": 8, "memory_mib": 32768}
+  ],
+  "requests": [
+    {"workload": "serve-a", "device": "gpu0", "lsu": 120},
+    {"workload": "serve-b", "device": "gpu0", "lsu": 120},
+    {"workload": "batch-c", "device": "gpu0", "lsu": 1},
+    {"workload": "embed-a", "device": "npu0", "lsu": 4}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "capacity": 1.0,
+  "overcommit": 1.2,
+  "reserve_urgent": 0.2,
+  "period_ms": 10,
+  "workloads": [
+    {"name": "train", "priority": "background", "requested_share": 0.5, "kernel_ms": 2.0},
+    {"name": "serve", "priority": "normal", "requested_share": 0.4, "slo_ms": 50, "kernel_ms": 0.8, "observed_latency_ms": 40},
+    {"name": "batch", "priority": "normal", "requested_share": 0.5, "kernel_ms": 1.0},
+    {"name": "alert", "priority": "urgent", "requested_share": 0.3, "slo_ms": 20, "kernel_ms": 0.5, "observed_latency_ms": 5}
+  ]
+}

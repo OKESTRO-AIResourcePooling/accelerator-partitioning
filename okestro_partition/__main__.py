@@ -131,7 +131,7 @@ def show_lsu(r: dict) -> str:
                   [[a["workload"], a["device_id"], a["lsu"], a["share"], a["sm_limit"] or "-", a["mps_percent"] or "-", a["memory_mib"],
                     a["pe_count"] or "-"] for a in r["allocations"]])
     parts = [f"오버커밋 배율 {r['overcommit']}", dev, "", alloc]
-    parts += [f"거절: {e['workload']}: {e['error']}" for e in r["errors"]]
+    parts += [f"거절: {e['error']}" for e in r["errors"]]
     return "\n".join(parts)
 
 
