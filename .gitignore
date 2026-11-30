@@ -1,0 +1,12 @@
+*.egg-info/
+*.py[cod]
+.DS_Store
+.pytest_cache/
+.venv/
+__pycache__/
+build/
+conf/env.local
+dist/
+logs/
+notebook/index.html
+results/

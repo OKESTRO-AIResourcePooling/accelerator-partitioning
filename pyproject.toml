@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "accelerator-partitioning"
+version = "2.0.0"
+description = "Temporal and spatial partitioning of heterogeneous AI accelerators (GPU SM, NPU PE) for resource pooling"
+readme = "README.md"
+license = { text = "LGPL-3.0-or-later" }
+authors = [{ name = "OKESTRO AGI Co., Ltd." }]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["ai-accelerator", "resource-pooling", "disaggregation", "npu", "gpu", "time-slicing", "partitioning"]
+classifiers = [
+    "License :: OSI Approved :: GNU Lesser General Public License v3 or later (LGPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Distributed Computing",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/OKESTRO-AIResourcePooling/accelerator-partitioning"
+
+[tool.setuptools]
+packages = ["okestro_partition"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
