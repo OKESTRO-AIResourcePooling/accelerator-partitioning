@@ -8,5 +8,6 @@ AI반도체 자원분해·풀링 환경에서 가속기 하나를 여러 워크�
 
 from .admission import AdmissionController, Priority, SliceDecision, WorkloadProfile, adaptive_slice
 from .lsu import DeviceSpec, LSUAllocation, LSURegistry, lsu_of_device
+from .pe_blocks import PEAllocation, PEBlockAllocator, PERequest, pack_requests, round_up_block
 
 __version__ = "2.0.0"
