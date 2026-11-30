@@ -12,6 +12,8 @@
 가속기 하나를 여러 워크로드에 나눠 주는 단위와 비율을 정하는 부분으로, 성능지표 2 「단일 AI 반도체 자원 활용률」(1단계 80% 이상, 2단계 99% 초과)과 관련됩니다.
 이 저장소는 산정 논리를 담은 라이브러리이며, 활용률 측정값은 포함하지 않습니다.
 
+이 저장소는 과제 컨소시엄(주관 오케스트로 AGI와 참여기관)의 공동 연구개발 성과물입니다. 참여기관과 역할은 [조직 소개](https://github.com/OKESTRO-AIResourcePooling)에 정리되어 있습니다.
+
 | 모듈 | 하는 일 |
 |---|---|
 | `okestro_partition.lsu` | GPU(SM)·NPU(PE)를 논리 자원 단위(LSU)로 환산, 오버커밋 등록, 요청 LSU → SM 상한·MPS 비율·메모리·PE 수·실행 환경 변수 |
@@ -244,4 +246,4 @@ pytest -q
 
 ---
 
-**English.** Temporal and spatial partitioning for heterogeneous AI accelerators in a disaggregated resource pool. `lsu` converts GPU SMs and NPU processing elements into a common Logical Sharing Unit, registers over-committed capacity as cluster extended resources, and derives per-workload SM limits, MPS thread percentages, memory quotas, NPU PE counts and container environment variables; `k8s` exports them as node extended-resource patches and container spec fragments. `admission` admits workloads by priority with an urgent reserve and computes time shares and adaptive time slices from SLO headroom and measured kernel durations. `pe_blocks` places NPU PE requests in aligned power-of-two blocks with a buddy allocator and value-maximizing batch packing. `knee` fits a Gaussian process to a few noisy throughput or MFU samples per SM ratio, locates the knee point and selects a sharing strategy for a pair of workloads. Pure Python standard library, LGPL-3.0-or-later.
+**English.** Temporal and spatial partitioning for heterogeneous AI accelerators in a disaggregated resource pool. `lsu` converts GPU SMs and NPU processing elements into a common Logical Sharing Unit, registers over-committed capacity as cluster extended resources, and derives per-workload SM limits, MPS thread percentages, memory quotas, NPU PE counts and container environment variables; `k8s` exports them as node extended-resource patches and container spec fragments. `admission` admits workloads by priority with an urgent reserve and computes time shares and adaptive time slices from SLO headroom and measured kernel durations. `pe_blocks` places NPU PE requests in aligned power-of-two blocks with a buddy allocator and value-maximizing batch packing. `knee` fits a Gaussian process to a few noisy throughput or MFU samples per SM ratio, locates the knee point and selects a sharing strategy for a pair of workloads. Pure Python standard library, LGPL-3.0-or-later. It is a joint research and development result of the project consortium led by OKESTRO AGI.
