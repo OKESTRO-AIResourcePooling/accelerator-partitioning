@@ -96,3 +96,18 @@ def test_knee_auto_reports_hyperparameters(tmp_path, capsys):
     r = json.loads(run(tmp_path, capsys, "knee", {"auto": True, "samples": [[x, 900 * (1 - (1 - x) ** 3)] for x in rs]}, "--json"))
     h = r["knees"]["workload"]["hyper"]
     assert set(h) == {"length", "noise", "scale"} and h["scale"] > 100
+
+
+def test_lsu_manifest_output(tmp_path, capsys):
+    out = run(tmp_path, capsys, "lsu", LSU, "--manifest")
+    docs = out.split("\n---\n")
+    assert len(docs) == 4                              # 노드 패치 1 + 할당 3 (거절된 job-c 제외)
+    assert 'gpu.lsu/gpu0: "240"' in docs[0] and "name: job-a" in docs[1]
+    m = json.loads(run(tmp_path, capsys, "lsu", LSU, "--manifest", "--json", "--domain", "example.com"))
+    assert m["node_status_patch"]["status"]["capacity"]["example.com/gpu-lsu-gpu0"] == "240"
+    assert [c["name"] for c in m["containers"]] == ["job-a", "job-b", "npu-a"]
+    f = tmp_path / "in.json"
+    with pytest.raises(SystemExit):
+        main(["slice", str(f), "--manifest"])
+    with pytest.raises(SystemExit):
+        main(["lsu", str(f), "--manifest", "--domain", "Bad_Domain"])

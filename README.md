@@ -18,6 +18,7 @@
 | `okestro_partition.admission` | 긴급·일반·백그라운드 우선순위 어드미션, 시간 비율 배분, SLO 여유 기반 적응형 타임 슬라이스 |
 | `okestro_partition.pe_blocks` | NPU PE를 1·2·4·8개 정렬 블록으로 겹치지 않게 할당(버디 방식), 가치 최대 일괄 배치 |
 | `okestro_partition.knee` | 가우시안 프로세스 회귀(주변 우도 기반 하이퍼파라미터 선택)로 SM 비율별 처리량 곡선 복원, Knee 지점 추정, 두 워크로드의 공유 전략 선택 |
+| `okestro_partition.k8s` | LSU 등록·할당을 Kubernetes 노드 확장 리소스 패치와 컨테이너 명세 조각(YAML·JSON)으로 내보내기 |
 | `okestro_partition.__main__` | 명령행 도구 `lsu`, `slice`, `pe`, `knee` |
 
 표준 라이브러리만 사용합니다.
@@ -46,6 +47,41 @@ reg.release("serve-a")
 
 운영 중에 `set_overcommit(배율)`로 배율을 바꾸면 모든 장치를 다시 등록하고 할당량을 현재 등록 LSU 기준으로 재산출합니다.
 배율을 낮춰 요청 LSU 합이 등록 LSU를 넘으면 기존 할당의 실제 비율을 같은 배율로 줄이고(요청 LSU는 유지), 회수가 있을 때까지 새 할당을 거절합니다.
+
+### Kubernetes 매니페스트 조각으로 내보내기
+
+`okestro_partition.k8s`는 등록 LSU를 노드 확장 리소스로 광고하는 status 병합 패치와, 할당마다 확장 리소스 요청과 실행 환경 변수를 담은 컨테이너 명세 조각을 만듭니다.
+확장 리소스 이름은 `<종류>.lsu/<장치>`이고, `domain`을 주면 `<domain>/<종류>-lsu-<장치>`입니다. 이름이 Kubernetes 규칙에 맞지 않으면 오류를 냅니다.
+
+```bash
+python -m okestro_partition lsu examples/lsu_gpu_npu.json --manifest                 # YAML
+python -m okestro_partition lsu examples/lsu_gpu_npu.json --manifest --json --domain example.com
+```
+
+```yaml
+# 노드 확장 리소스 광고: kubectl patch node <노드> --subresource=status --type=merge -p '<아래 내용(JSON)>'
+status:
+  capacity:
+    gpu.lsu/gpu0: "240"
+    npu.lsu/npu0: "10"
+  allocatable:
+    gpu.lsu/gpu0: "240"
+    npu.lsu/npu0: "10"
+---
+# 컨테이너 명세 조각: serve-a (파드 spec.containers[] 항목에 합친다)
+name: serve-a
+resources:
+  limits:
+    gpu.lsu/gpu0: "120"
+  requests:
+    gpu.lsu/gpu0: "120"
+env:
+  - name: CUDA_MPS_ACTIVE_THREAD_PERCENTAGE
+    value: "50"
+  ...
+```
+
+환경 변수(`OKR_SM_LIMIT`, `OKR_MEM_LIMIT_MIB`, `OKR_NPU_PE` 등)를 실제 SM·메모리·PE 제한으로 옮기는 일은 노드의 디바이스 플러그인이나 컨테이너 실행 환경이 맡습니다.
 
 ## 2. 우선순위 어드미션과 적응형 타임 슬라이스
 
@@ -208,4 +244,4 @@ pytest -q
 
 ---
 
-**English.** Temporal and spatial partitioning for heterogeneous AI accelerators in a disaggregated resource pool. `lsu` converts GPU SMs and NPU processing elements into a common Logical Sharing Unit, registers over-committed capacity as cluster extended resources, and derives per-workload SM limits, MPS thread percentages, memory quotas, NPU PE counts and container environment variables. `admission` admits workloads by priority with an urgent reserve and computes time shares and adaptive time slices from SLO headroom and measured kernel durations. `pe_blocks` places NPU PE requests in aligned power-of-two blocks with a buddy allocator and value-maximizing batch packing. `knee` fits a Gaussian process to a few noisy throughput or MFU samples per SM ratio, locates the knee point and selects a sharing strategy for a pair of workloads. Pure Python standard library, LGPL-3.0-or-later.
+**English.** Temporal and spatial partitioning for heterogeneous AI accelerators in a disaggregated resource pool. `lsu` converts GPU SMs and NPU processing elements into a common Logical Sharing Unit, registers over-committed capacity as cluster extended resources, and derives per-workload SM limits, MPS thread percentages, memory quotas, NPU PE counts and container environment variables; `k8s` exports them as node extended-resource patches and container spec fragments. `admission` admits workloads by priority with an urgent reserve and computes time shares and adaptive time slices from SLO headroom and measured kernel durations. `pe_blocks` places NPU PE requests in aligned power-of-two blocks with a buddy allocator and value-maximizing batch packing. `knee` fits a Gaussian process to a few noisy throughput or MFU samples per SM ratio, locates the knee point and selects a sharing strategy for a pair of workloads. Pure Python standard library, LGPL-3.0-or-later.

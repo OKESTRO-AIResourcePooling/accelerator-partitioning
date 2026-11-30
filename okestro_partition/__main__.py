@@ -18,6 +18,7 @@ import unicodedata
 from dataclasses import asdict
 from typing import Dict, List, Sequence
 
+from . import k8s
 from .admission import AdmissionController, Priority, WorkloadProfile
 from .knee import choose_strategy, estimate_knee
 from .lsu import DeviceSpec, LSURegistry
@@ -48,7 +49,8 @@ def _load(path: str) -> dict:
 
 
 # --------------------------------------------------------------------------- 계산
-def run_lsu(cfg: dict) -> dict:
+def build_lsu(cfg: dict):
+    """입력으로 LSURegistry 를 만들고 요청을 차례로 할당한다. (registry, 할당 목록, 거절 목록)."""
     reg = LSURegistry(overcommit=float(cfg.get("overcommit", 1.0)))
     for d in cfg.get("devices", []):
         reg.register(DeviceSpec(d["id"], d["kind"], sm_count=int(d.get("sm_count", 0)), memory_mib=int(d.get("memory_mib", 0)),
@@ -57,11 +59,30 @@ def run_lsu(cfg: dict) -> dict:
     allocations, errors = [], []
     for r in cfg.get("requests", []):
         try:
-            allocations.append(asdict(reg.allocate(r["workload"], r["device"], int(r["lsu"]))))
+            allocations.append(reg.allocate(r["workload"], r["device"], int(r["lsu"])))
         except (KeyError, ValueError) as e:
             errors.append({"workload": r.get("workload"), "error": str(e).strip("'")})
+    return reg, allocations, errors
+
+
+def run_lsu(cfg: dict) -> dict:
+    reg, allocations, errors = build_lsu(cfg)
     return {"overcommit": reg.overcommit, "extended_resources": reg.extended_resources(),
-            "devices": [reg.summary(d) for d in reg.devices], "allocations": allocations, "errors": errors}
+            "devices": [reg.summary(d) for d in reg.devices], "allocations": [asdict(a) for a in allocations], "errors": errors}
+
+
+def lsu_manifests(cfg: dict, domain: str | None = None) -> dict:
+    """노드 status 병합 패치와 할당마다의 컨테이너 명세 조각."""
+    reg, allocations, _ = build_lsu(cfg)
+    return {"node_status_patch": k8s.node_status_patch(reg, domain=domain),
+            "containers": [k8s.container_fragment(reg, a, domain=domain) for a in allocations]}
+
+
+def show_manifests(m: dict) -> str:
+    docs = ["# 노드 확장 리소스 광고: kubectl patch node <노드> --subresource=status --type=merge -p '<아래 내용(JSON)>'\n"
+            + k8s.to_yaml(m["node_status_patch"])]
+    docs += [f"# 컨테이너 명세 조각: {c['name']} (파드 spec.containers[] 항목에 합친다)\n" + k8s.to_yaml(c) for c in m["containers"]]
+    return "\n---\n".join(docs)
 
 
 def _priority(v) -> Priority:
@@ -168,13 +189,21 @@ def main(argv: List[str] | None = None) -> int:
     p.add_argument("command", choices=sorted(COMMANDS), help="lsu | slice | pe | knee")
     p.add_argument("input", help="입력 JSON 파일 ('-' 는 표준 입력)")
     p.add_argument("--json", action="store_true", help="JSON으로 출력")
+    p.add_argument("--manifest", action="store_true", help="lsu: Kubernetes 매니페스트 조각(YAML, --json 이면 JSON)으로 출력")
+    p.add_argument("--domain", help="lsu --manifest: 확장 리소스 이름 접두 도메인 (예: example.com)")
     a = p.parse_args(argv)
+    if a.manifest and a.command != "lsu":
+        p.error("--manifest 는 lsu 명령에만 쓸 수 있음")
     try:
         cfg = _load(a.input)
     except (OSError, json.JSONDecodeError) as e:
         p.error(f"입력을 읽을 수 없음: {e}")
     run, show = COMMANDS[a.command]
     try:
+        if a.manifest:
+            m = lsu_manifests(cfg, a.domain)
+            print(json.dumps(m, ensure_ascii=False, indent=2) if a.json else show_manifests(m))
+            return 0
         result = run(cfg)
     except (KeyError, ValueError, TypeError) as e:
         p.error(f"입력 형식 오류: {e}")
