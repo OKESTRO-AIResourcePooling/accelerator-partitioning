@@ -89,3 +89,10 @@ def test_slice_latency_samples_are_smoothed(tmp_path, capsys):
     # 평활 없이는 마지막 45ms 로 여유 10% → 짧은 슬라이스, 평활하면 17ms 로 여유 66%
     assert raw["decisions"][0]["reason"] == "slo margin 10%" and smooth["decisions"][0]["reason"] == "slo margin 66%"
     assert smooth["decisions"][0]["slice_ms"] > raw["decisions"][0]["slice_ms"]
+
+
+def test_knee_auto_reports_hyperparameters(tmp_path, capsys):
+    rs = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    r = json.loads(run(tmp_path, capsys, "knee", {"auto": True, "samples": [[x, 900 * (1 - (1 - x) ** 3)] for x in rs]}, "--json"))
+    h = r["knees"]["workload"]["hyper"]
+    assert set(h) == {"length", "noise", "scale"} and h["scale"] > 100

@@ -104,7 +104,7 @@ def run_pe(cfg: dict) -> dict:
 
 
 def run_knee(cfg: dict) -> dict:
-    kw = {k: cfg[k] for k in ("length", "noise") if k in cfg}
+    kw = {k: cfg[k] for k in ("length", "noise", "auto") if k in cfg}
     if "samples" in cfg:
         ws = {cfg.get("name", "workload"): {"samples": cfg["samples"]}}
     else:
@@ -115,7 +115,7 @@ def run_knee(cfg: dict) -> dict:
         k = estimate_knee([(float(r), float(v)) for r, v in w["samples"]], **kw)
         knees[name] = k
         out["knees"][name] = {"ratio": k.ratio, "value": k.value, "plateau": k.plateau, "gain_beyond": k.gain_beyond,
-                              "uncertainty": k.uncertainty}
+                              "uncertainty": k.uncertainty, "hyper": k.hyper}
     if len(ws) == 2:
         (a, wa), (b, wb) = ws.items()
         c = choose_strategy(a, knees[a], b, knees[b], slo_a=wa.get("slo_ms"), slo_b=wb.get("slo_ms"),

@@ -46,3 +46,44 @@ def test_knee_scales_with_raw_throughput_units():
     scaled = estimate_knee([(r, v * 1000) for r, v in concave(noise=0.0)])
     assert scaled.ratio == pytest.approx(base.ratio, abs=0.05)
     assert math.isfinite(scaled.gain_beyond)
+
+
+from okestro_partition import gp_log_marginal_likelihood, select_hyperparameters  # noqa: E402
+
+RS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+
+
+def test_log_marginal_likelihood_closed_form_two_points():
+    length, noise = 0.3, 0.1
+    xs, ys = [0.2, 0.6], [1.0, 3.0]
+    m = gp_fit(xs, ys, length, noise)
+    a = 1 + noise ** 2
+    b = math.exp(-0.5 * ((0.2 - 0.6) / length) ** 2)
+    det = a * a - b * b
+    z = [-1.0, 1.0]                                    # 평균(2.0)을 뺀 출력
+    quad = (a * z[0] ** 2 - 2 * b * z[0] * z[1] + a * z[1] ** 2) / det
+    expected = -0.5 * quad - 0.5 * math.log(det) - math.log(2 * math.pi)
+    assert gp_log_marginal_likelihood(m) == pytest.approx(expected, rel=1e-9)
+
+
+def test_selection_picks_larger_noise_for_noisy_measurements():
+    clean = select_hyperparameters(RS, [1 - (1 - r) ** 3 for r in RS])
+    noisy = select_hyperparameters(RS, [1 - (1 - r) ** 3 + e for r, e in zip(RS, [0.04, -0.05, 0.03, -0.04, 0.05, -0.03, 0.04, -0.05, 0.03, -0.02])])
+    assert noisy.noise > clean.noise
+
+
+def test_auto_is_invariant_to_output_units():
+    samples = [(r, 1 - (1 - r) ** 3 + (0.01 if i % 2 else -0.01)) for i, r in enumerate(RS)]
+    unit = estimate_knee(samples, auto=True)
+    tokens = estimate_knee([(r, v * 1000) for r, v in samples], auto=True)       # 예: 초당 토큰 수
+    assert tokens.ratio == unit.ratio and tokens.hyper["noise"] == unit.hyper["noise"]
+    assert tokens.uncertainty == pytest.approx(unit.uncertainty * 1000, rel=1e-2)   # unit 쪽은 소수 넷째 자리 반올림
+    # 고정 잡음 항을 출력 단위로 주면(커널 분산 1과 척도가 어긋남) 과하게 평활되어 Knee가 밀린다
+    assert estimate_knee([(r, v * 1000) for r, v in samples], noise=20.0).ratio > unit.ratio + 0.1
+
+
+def test_auto_uncertainty_reflects_measurement_noise():
+    clean = estimate_knee([(r, 1 - (1 - r) ** 3) for r in RS], auto=True)
+    noisy = estimate_knee([(r, 1 - (1 - r) ** 3 + (0.01 if i % 2 else -0.01)) for i, r in enumerate(RS)], auto=True)
+    assert noisy.uncertainty > clean.uncertainty
+    assert noisy.ratio == pytest.approx(clean.ratio, abs=0.02)

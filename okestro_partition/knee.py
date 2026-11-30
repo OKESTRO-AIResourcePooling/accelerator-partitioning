@@ -53,27 +53,75 @@ class GPModel:
     noise: float
     alpha: List[float]
     L: List[List[float]]
+    scale: float = 1.0          # 출력 척도: (y − 평균) / scale 에 적합하고 예측 때 되돌린다
 
 
-def gp_fit(xs: Sequence[float], ys: Sequence[float], length: float = 0.25, noise: float = 0.02) -> GPModel:
-    """단위 구간 입력(0~1 비율) 기준 RBF 커널 GP. 출력은 평균을 뺀 뒤 적합한다."""
+def gp_fit(xs: Sequence[float], ys: Sequence[float], length: float = 0.25, noise: float = 0.02, scale: float = 1.0) -> GPModel:
+    """단위 구간 입력(0~1 비율) 기준 RBF 커널 GP. 출력은 평균을 빼고 scale 로 나눈 뒤 적합한다(noise 도 그 척도)."""
     n = len(xs)
     if n < 2:
         raise ValueError("need at least two samples")
+    if scale <= 0:
+        raise ValueError("scale must be positive")
     mean = sum(ys) / n
     K = [[_rbf(xs[i], xs[j], length) + (noise ** 2 if i == j else 0.0) for j in range(n)] for i in range(n)]
     L = _cholesky(K)
-    alpha = _solve_chol(L, [y - mean for y in ys])
-    return GPModel(list(xs), mean, length, noise, alpha, L)
+    alpha = _solve_chol(L, [(y - mean) / scale for y in ys])
+    return GPModel(list(xs), mean, length, noise, alpha, L, scale)
 
 
 def gp_predict(m: GPModel, x: float) -> Tuple[float, float]:
     """(평균, 표준편차)."""
     k = [_rbf(x, xi, m.length) for xi in m.xs]
-    mu = m.mean + sum(ki * ai for ki, ai in zip(k, m.alpha))
+    mu = m.mean + m.scale * sum(ki * ai for ki, ai in zip(k, m.alpha))
     v = _solve_chol(m.L, k)
     var = 1.0 - sum(ki * vi for ki, vi in zip(k, v))
-    return mu, math.sqrt(max(var, 0.0))
+    return mu, m.scale * math.sqrt(max(var, 0.0))
+
+
+def gp_log_marginal_likelihood(m: GPModel) -> float:
+    """적합한 GP의 로그 주변 우도: −½ zᵀα − Σ log Lᵢᵢ − (n/2) log 2π (z 는 표준화한 출력)."""
+    n = len(m.xs)
+    z = [sum(m.L[i][k] * sum(m.L[j][k] * m.alpha[j] for j in range(n)) for k in range(n)) for i in range(n)]   # z = K α
+    return (-0.5 * sum(zi * ai for zi, ai in zip(z, m.alpha)) - sum(math.log(m.L[i][i]) for i in range(n))
+            - 0.5 * n * math.log(2 * math.pi))
+
+
+LENGTH_GRID = (0.08, 0.12, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0)
+NOISE_GRID = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4)       # 표준화한 출력 기준
+
+
+@dataclass
+class GPHyper:
+    length: float
+    noise: float               # 표준화한 출력 기준 잡음 표준편차
+    scale: float               # 출력 표준편차
+    log_likelihood: float
+
+
+def select_hyperparameters(xs: Sequence[float], ys: Sequence[float], lengths: Sequence[float] = LENGTH_GRID,
+                           noises: Sequence[float] = NOISE_GRID) -> GPHyper:
+    """출력을 표준화한 뒤 길이 척도·잡음 격자에서 로그 주변 우도가 가장 큰 조합을 고른다.
+
+    출력 단위(처리량, MFU)와 무관하게 같은 조합이 골라지고, 표본 수가 적어도 잡음이 큰 측정에는 큰 잡음 항이,
+    매끄러운 측정에는 작은 잡음 항이 선택된다. 동점이면 격자에서 앞선(짧은 길이, 작은 잡음) 조합을 쓴다.
+    """
+    n = len(ys)
+    mean = sum(ys) / n if n else 0.0
+    sd = math.sqrt(sum((y - mean) ** 2 for y in ys) / n) if n else 0.0
+    scale = sd if sd > 0 else 1.0
+    best = None
+    for ln in lengths:
+        for nz in noises:
+            try:
+                lml = gp_log_marginal_likelihood(gp_fit(xs, ys, ln, nz, scale))
+            except ValueError:            # 양의 정부호가 아님
+                continue
+            if best is None or lml > best.log_likelihood + 1e-12:
+                best = GPHyper(ln, nz, scale, lml)
+    if best is None:
+        raise ValueError("no valid hyperparameters")
+    return best
 
 
 # --------------------------------------------------------------------------- Knee 추정
@@ -85,13 +133,22 @@ class KneeEstimate:
     gain_beyond: float         # Knee 이후 추가 이득 비율 (plateau/value − 1)
     uncertainty: float         # Knee 지점 예측 표준편차
     curve: List[Tuple[float, float]] = field(default_factory=list)
+    hyper: Dict[str, float] = field(default_factory=dict)      # 사용한 GP 길이 척도·잡음·출력 척도
 
 
-def estimate_knee(samples: Sequence[Tuple[float, float]], grid: int = 101, length: float = 0.25, noise: float = 0.02) -> KneeEstimate:
-    """samples: [(SM 비율 0~1, 처리량 또는 MFU)]. 정규화 곡선에서 (0,0)-(1,1) 대각선과의 수직 거리 최대점."""
+def estimate_knee(samples: Sequence[Tuple[float, float]], grid: int = 101, length: float = 0.25, noise: float = 0.02,
+                  auto: bool = False) -> KneeEstimate:
+    """samples: [(SM 비율 0~1, 처리량 또는 MFU)]. 정규화 곡선에서 (0,0)-(1,1) 대각선과의 수직 거리 최대점.
+
+    auto=True 이면 length·noise 대신 select_hyperparameters 로 고른 값과 출력 표준화를 쓴다.
+    """
     xs = [s[0] for s in samples]
     ys = [s[1] for s in samples]
-    m = gp_fit(xs, ys, length, noise)
+    if auto:
+        h = select_hyperparameters(xs, ys)
+        m = gp_fit(xs, ys, h.length, h.noise, h.scale)
+    else:
+        m = gp_fit(xs, ys, length, noise)
     lo, hi = min(xs), max(xs)
     pts = []
     for i in range(grid):
@@ -109,7 +166,8 @@ def estimate_knee(samples: Sequence[Tuple[float, float]], grid: int = 101, lengt
     plateau = pts[-1][1]
     return KneeEstimate(round(best[0], 4), round(best[1], 4), round(plateau, 4),
                         round(plateau / best[1] - 1.0, 4) if best[1] > 0 else 0.0, round(best[2], 4),
-                        [(round(x, 3), round(mu, 4)) for x, mu, _ in pts])
+                        [(round(x, 3), round(mu, 4)) for x, mu, _ in pts],
+                        {"length": m.length, "noise": m.noise, "scale": round(m.scale, 6)})
 
 
 # --------------------------------------------------------------------------- 공유 전략 선택

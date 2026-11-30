@@ -7,7 +7,8 @@ AI반도체 자원분해·풀링 환경에서 가속기 하나를 여러 워크�
 """
 
 from .admission import AdmissionController, Priority, SliceDecision, WorkloadProfile, adaptive_slice
-from .knee import GPModel, KneeEstimate, StrategyChoice, choose_strategy, estimate_knee, gp_fit, gp_predict
+from .knee import (GPHyper, GPModel, KneeEstimate, StrategyChoice, choose_strategy, estimate_knee, gp_fit,
+                   gp_log_marginal_likelihood, gp_predict, select_hyperparameters)
 from .lsu import DeviceSpec, LSUAllocation, LSURegistry, lsu_of_device
 from .pe_blocks import PEAllocation, PEBlockAllocator, PERequest, pack_requests, round_up_block
 

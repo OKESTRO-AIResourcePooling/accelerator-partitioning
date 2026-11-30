@@ -17,7 +17,7 @@
 | `okestro_partition.lsu` | GPU(SM)·NPU(PE)를 논리 자원 단위(LSU)로 환산, 오버커밋 등록, 요청 LSU → SM 상한·MPS 비율·메모리·PE 수·실행 환경 변수 |
 | `okestro_partition.admission` | 긴급·일반·백그라운드 우선순위 어드미션, 시간 비율 배분, SLO 여유 기반 적응형 타임 슬라이스 |
 | `okestro_partition.pe_blocks` | NPU PE를 1·2·4·8개 정렬 블록으로 겹치지 않게 할당(버디 방식), 가치 최대 일괄 배치 |
-| `okestro_partition.knee` | 가우시안 프로세스 회귀로 SM 비율별 처리량 곡선 복원, Knee 지점 추정, 두 워크로드의 공유 전략 선택 |
+| `okestro_partition.knee` | 가우시안 프로세스 회귀(주변 우도 기반 하이퍼파라미터 선택)로 SM 비율별 처리량 곡선 복원, Knee 지점 추정, 두 워크로드의 공유 전략 선택 |
 | `okestro_partition.__main__` | 명령행 도구 `lsu`, `slice`, `pe`, `knee` |
 
 표준 라이브러리만 사용합니다.
@@ -109,6 +109,11 @@ k_train = estimate_knee(train_samples)
 choice = choose_strategy("serve", k_serve, "train", k_train, slo_a=50.0)
 choice.strategy, choice.shares               # ('latency_first', {'serve': 0.5, 'train': 0.5})
 ```
+
+길이 척도와 잡음 항은 기본값(0.25, 0.02) 대신 `estimate_knee(samples, auto=True)`로 고를 수 있습니다.
+출력을 표준화한 뒤 길이 척도 8개 × 잡음 6개 격자에서 로그 주변 우도가 가장 큰 조합을 쓰므로(`select_hyperparameters`), 처리량을 초당 토큰 수처럼 큰 단위로 넣어도 MFU 비율로 넣은 것과 같은 Knee가 나오고, 예측 표준편차도 입력 단위로 나옵니다.
+측정 잡음이 큰 표본에는 큰 잡음 항이 골라져 불확실도가 함께 커집니다. 기본값을 쓸 때는 잡음 항이 출력 단위 그대로이므로, 큰 단위의 출력에 큰 잡음 값을 주면 곡선이 지나치게 평활됩니다.
+명령행 입력에서는 `"auto": true`로 켜고, 결과 JSON의 `hyper`에 고른 값이 남습니다.
 
 ## 5. 명령행 도구와 예제
 
