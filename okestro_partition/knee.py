@@ -4,13 +4,14 @@
 
 워크로드마다 SM 분할 비율을 바꿔 가며 측정한 (비율 → 처리량 또는 MFU) 표본은 수가 적고 잡음이 섞인다.
 가우시안 프로세스(RBF 커널) 회귀로 매끄러운 곡선과 불확실도를 복원한 뒤, 정규화 곡선에서 대각선과의 거리가
-최대인 점(Knee)을 찾아 '이 비율 이상은 늘려도 이득이 작다'는 분할 비율을 추정한다.
+최대인 점(Knee)을 찾아 '이 비율 이상은 늘려도 이득이 작다'는 분할 비율을 추정한다. 두 워크로드의 Knee와
+SLO 특성에 따라 4종 공유 전략(Throughput Max, Latency First, Heterogeneous Pairing, Fair Share) 중 하나를 고른다.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 
 # --------------------------------------------------------------------------- 가우시안 프로세스 회귀 (자체 구현)
@@ -109,3 +110,38 @@ def estimate_knee(samples: Sequence[Tuple[float, float]], grid: int = 101, lengt
     return KneeEstimate(round(best[0], 4), round(best[1], 4), round(plateau, 4),
                         round(plateau / best[1] - 1.0, 4) if best[1] > 0 else 0.0, round(best[2], 4),
                         [(round(x, 3), round(mu, 4)) for x, mu, _ in pts])
+
+
+# --------------------------------------------------------------------------- 공유 전략 선택
+@dataclass
+class StrategyChoice:
+    strategy: str                       # throughput_max | latency_first | heterogeneous_pairing | fair_share
+    shares: Dict[str, float]            # 워크로드별 SM 비율
+    reason: str
+
+
+def choose_strategy(a: str, knee_a: KneeEstimate, b: str, knee_b: KneeEstimate,
+                    slo_a: Optional[float] = None, slo_b: Optional[float] = None,
+                    kind_a: str = "compute", kind_b: str = "compute") -> StrategyChoice:
+    """두 워크로드의 Knee·SLO·연산 특성으로 공유 전략과 SM 비율을 정한다.
+
+    - Latency First: 한쪽만 SLO가 있으면 그 워크로드에 Knee 이상을 보장하고 나머지를 상대에게
+    - Heterogeneous Pairing: 연산 특성이 다르면(compute vs memory-bound) 간섭이 작으므로 Knee 합이 1을 넘어도 함께 둔다
+    - Throughput Max: Knee 합이 1 이하이면 각자 Knee 만큼 주고 남는 비율은 Knee 이후 이득이 큰 쪽에
+    - Fair Share: 그 외에는 Knee 비례 배분
+    """
+    ka, kb = knee_a.ratio, knee_b.ratio
+    if (slo_a is None) != (slo_b is None):
+        lat, other = (a, b) if slo_a is not None else (b, a)
+        k_lat = ka if lat == a else kb
+        s_lat = min(max(k_lat, 0.5), 0.9)
+        return StrategyChoice("latency_first", {lat: round(s_lat, 4), other: round(1 - s_lat, 4)}, f"{lat} has SLO; guaranteed knee ratio {k_lat:.2f}")
+    if kind_a != kind_b:
+        sa = ka / (ka + kb) if ka + kb > 0 else 0.5
+        return StrategyChoice("heterogeneous_pairing", {a: round(sa, 4), b: round(1 - sa, 4)}, f"{kind_a}/{kind_b} pairing, knees {ka:.2f}+{kb:.2f}")
+    if ka + kb <= 1.0:
+        spare = 1.0 - ka - kb
+        to_a = spare if knee_a.gain_beyond >= knee_b.gain_beyond else 0.0
+        return StrategyChoice("throughput_max", {a: round(ka + to_a, 4), b: round(kb + spare - to_a, 4)}, f"knees fit ({ka:.2f}+{kb:.2f}); spare {spare:.2f} to larger gain")
+    sa = ka / (ka + kb)
+    return StrategyChoice("fair_share", {a: round(sa, 4), b: round(1 - sa, 4)}, f"knees exceed capacity ({ka:.2f}+{kb:.2f}); proportional")
