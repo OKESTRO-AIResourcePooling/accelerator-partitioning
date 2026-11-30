@@ -6,6 +6,7 @@ AI반도체 자원분해·풀링 환경에서 가속기 하나를 여러 워크�
 시간 비율·타임 슬라이스와 공간 분할(SM 비율, NPU PE 블록)을 산정한다.
 """
 
+from .admission import AdmissionController, Priority, SliceDecision, WorkloadProfile, adaptive_slice
 from .lsu import DeviceSpec, LSUAllocation, LSURegistry, lsu_of_device
 
 __version__ = "2.0.0"
