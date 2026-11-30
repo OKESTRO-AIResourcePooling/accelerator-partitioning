@@ -79,3 +79,32 @@ def test_summary():
     s = reg.summary("gpu0")
     assert s == {"device": "gpu0", "kind": "gpu", "physical_lsu": 178, "registered_lsu": 240, "used_lsu": 40,
                  "free_lsu": 200, "overcommit": 1.35, "workloads": ["a", "b"]}
+
+
+def test_raising_overcommit_recomputes_against_current_registration():
+    reg = LSURegistry(overcommit=1.0)
+    reg.register(gpu())
+    reg.allocate("a", "gpu0", 120)                  # 120 / 178 = 0.674
+    reg.set_overcommit(1.35)                        # 등록 240: a 는 0.5로 재산출
+    assert reg.allocations["a"].share == 0.5 and reg.free_lsu("gpu0") == 120
+    reg.allocate("b", "gpu0", 120)
+    out = reg.rebalance("gpu0")
+    # 저장된 비율 합이 아니라 요청 LSU 합(240)과 등록 LSU(240)를 비교하므로 축소하지 않는다
+    assert [x.share for x in out] == [0.5, 0.5] and [x.sm_limit for x in out] == [89, 89]
+
+
+def test_lowering_overcommit_scales_down_and_blocks_new_allocations():
+    reg = LSURegistry(overcommit=1.35)
+    reg.register(gpu())
+    reg.allocate("a", "gpu0", 120)
+    reg.allocate("b", "gpu0", 120)
+    out = reg.set_overcommit(1.0)["gpu0"]           # 등록 178 < 요청 240
+    assert sum(x.share for x in out) <= 1.0 and [x.lsu for x in out] == [120, 120]
+    assert [x.share for x in out] == [0.5, 0.5] and [x.env["OKR_LSU"] for x in out] == ["89", "89"]
+    assert reg.free_lsu("gpu0") == 178 - 240
+    with pytest.raises(ValueError):
+        reg.allocate("c", "gpu0", 1)
+    reg.release("b")
+    assert reg.set_overcommit(1.35)["gpu0"][0].share == 0.5
+    with pytest.raises(ValueError):
+        reg.set_overcommit(0.5)

@@ -118,20 +118,37 @@ class LSURegistry:
         return self.allocations.pop(workload, None)
 
     def rebalance(self, device_id: str) -> List[LSUAllocation]:
-        """오버커밋으로 실제 비율 합이 1을 넘을 때 같은 배율로 축소해 재산출한다 (물리 합 ≤ 100%)."""
+        """현재 등록 LSU 기준으로 할당량을 다시 산출한다. 요청 LSU 합이 등록 LSU를 넘으면 같은 배율로 축소한다
+        (물리 합 ≤ 100%).
+
+        할당마다 저장된 비율은 할당 당시의 등록 LSU 기준이므로, 등록(오버커밋 배율)이 바뀐 뒤에는 저장된 비율의 합이
+        아니라 요청 LSU 합과 현재 등록 LSU를 비교한다. 요청 LSU는 그대로 두고 실제 비율만 바꾼다.
+        """
         allocs = [a for a in self.allocations.values() if a.device_id == device_id]
-        total = sum(a.share for a in allocs)
-        if total <= 1.0:
-            return allocs
-        scale = 1.0 / total
+        registered = self.registered[device_id]
+        requested = sum(a.lsu for a in allocs)
+        scale = registered / requested if requested > registered else 1.0
         out = []
         for a in allocs:
-            scaled = int(math.floor(a.lsu * scale)) or 1
-            n = self.compute(a.workload, device_id, scaled)
+            effective = a.lsu if scale >= 1.0 else max(1, int(math.floor(a.lsu * scale)))
+            n = self.compute(a.workload, device_id, effective)
             n.lsu = a.lsu  # 요청 LSU는 유지, 실제 비율만 축소
             self.allocations[a.workload] = n
             out.append(n)
         return out
+
+    def set_overcommit(self, overcommit: float) -> Dict[str, List[LSUAllocation]]:
+        """오버커밋 배율을 바꿔 모든 장치를 다시 등록하고 할당량을 재산출한다. 장치별 재산출 결과를 돌려준다.
+
+        배율을 낮춰 요청 LSU 합이 등록 LSU를 넘게 되면 기존 할당은 같은 배율로 축소되고, 가용 LSU가 0 이하가
+        되어 새 할당은 회수가 있을 때까지 거절된다.
+        """
+        if overcommit < 1.0:
+            raise ValueError("overcommit must be >= 1.0")
+        self.overcommit = overcommit
+        for spec in self.devices.values():
+            self.registered[spec.device_id] = int(math.floor(lsu_of_device(spec) * overcommit))
+        return {d: self.rebalance(d) for d in self.devices}
 
     def summary(self, device_id: str) -> Dict[str, object]:
         return {"device": device_id, "kind": self.devices[device_id].kind, "physical_lsu": self.physical_lsu(device_id),
