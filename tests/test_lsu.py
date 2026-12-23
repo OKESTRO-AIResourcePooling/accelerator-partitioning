@@ -108,3 +108,26 @@ def test_lowering_overcommit_scales_down_and_blocks_new_allocations():
     assert reg.set_overcommit(1.35)["gpu0"][0].share == 0.5
     with pytest.raises(ValueError):
         reg.set_overcommit(0.5)
+
+
+@pytest.mark.parametrize("spec, message", [
+    (DeviceSpec("x", "fpga"), "unknown device kind: fpga"),
+    (DeviceSpec("g", "gpu", pe_count=8), "sm_count must be > 0"),
+    (DeviceSpec("g", "gpu", sm_count=-1), "sm_count must be > 0"),
+    (DeviceSpec("n", "npu", sm_count=178), "pe_count must be > 0"),
+    (DeviceSpec("g", "gpu", sm_count=10, lsu_per_sm=0.0), "lsu_per_sm must be a finite number > 0"),
+    (DeviceSpec("n", "npu", pe_count=8, lsu_per_pe=float("nan")), "lsu_per_pe must be a finite number > 0"),
+    (DeviceSpec("g", "gpu", sm_count=10, memory_mib=-1), "memory_mib must be >= 0"),
+    (DeviceSpec("n", "npu", pe_count=1, lsu_per_pe=0.5), "physical LSU is 0"),
+])
+def test_register_rejects_invalid_spec(spec, message):
+    reg = LSURegistry()
+    with pytest.raises(ValueError, match=message):
+        reg.register(spec)
+    assert reg.devices == {} and reg.registered == {}
+
+
+def test_register_accepts_minimal_spec_and_reregistration():
+    reg = LSURegistry()
+    assert reg.register(DeviceSpec("n", "npu", pe_count=1)) == 1     # 메모리 용량 미지정 허용
+    assert reg.register(DeviceSpec("n", "npu", pe_count=2)) == 2     # 같은 장치의 사양 갱신

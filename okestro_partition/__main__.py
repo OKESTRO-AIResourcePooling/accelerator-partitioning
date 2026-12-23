@@ -49,13 +49,30 @@ def _load(path: str) -> dict:
 
 
 # --------------------------------------------------------------------------- 계산
+def _device_spec(d: dict) -> DeviceSpec:
+    return DeviceSpec(d["id"], d["kind"], sm_count=int(d.get("sm_count", 0)), memory_mib=int(d.get("memory_mib", 0)),
+                      pe_count=int(d.get("pe_count", 0)), lsu_per_sm=float(d.get("lsu_per_sm", 1.0)),
+                      lsu_per_pe=float(d.get("lsu_per_pe", 1.0)))
+
+
 def build_lsu(cfg: dict):
-    """입력으로 LSURegistry 를 만들고 요청을 차례로 할당한다. (registry, 할당 목록, 거절 목록)."""
+    """입력으로 LSURegistry 를 만들고 요청을 차례로 할당한다. (registry, 할당 목록, 거절 목록).
+
+    장치 사양이 잘못되었거나 장치 이름이 겹치면 devices 안의 위치(0부터)를 담은 ValueError 를 낸다.
+    """
     reg = LSURegistry(overcommit=float(cfg.get("overcommit", 1.0)))
-    for d in cfg.get("devices", []):
-        reg.register(DeviceSpec(d["id"], d["kind"], sm_count=int(d.get("sm_count", 0)), memory_mib=int(d.get("memory_mib", 0)),
-                                pe_count=int(d.get("pe_count", 0)), lsu_per_sm=float(d.get("lsu_per_sm", 1.0)),
-                                lsu_per_pe=float(d.get("lsu_per_pe", 1.0))))
+    position: Dict[str, int] = {}
+    for i, d in enumerate(cfg.get("devices", [])):
+        try:
+            spec = _device_spec(d)
+            if spec.device_id in position:
+                raise ValueError(f"장치 이름 중복: {spec.device_id} (devices[{position[spec.device_id]}]에서 이미 사용)")
+            reg.register(spec)
+        except KeyError as e:
+            raise ValueError(f"devices[{i}]: 필수 키 없음: {e.args[0]}") from e
+        except (ValueError, TypeError, AttributeError, OverflowError) as e:
+            raise ValueError(f"devices[{i}]: {e}") from e
+        position[spec.device_id] = i
     allocations, errors = [], []
     for r in cfg.get("requests", []):
         try:

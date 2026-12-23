@@ -35,6 +35,25 @@ def lsu_of_device(spec: DeviceSpec) -> int:
     raise ValueError(f"unknown device kind: {spec.kind}")
 
 
+def check_spec(spec: DeviceSpec) -> None:
+    """등록할 수 없는 장치 사양이면 ValueError 를 낸다. 종류에 맞는 단위 수와 계수만 검사한다.
+
+    메모리 용량 0은 값을 지정하지 않은 것으로 보아 허용한다.
+    """
+    if spec.kind not in ("gpu", "npu"):
+        raise ValueError(f"{spec.device_id}: unknown device kind: {spec.kind} (expected gpu or npu)")
+    unit, factor = ("sm_count", "lsu_per_sm") if spec.kind == "gpu" else ("pe_count", "lsu_per_pe")
+    if getattr(spec, unit) <= 0:
+        raise ValueError(f"{spec.device_id}: {unit} must be > 0 (got {getattr(spec, unit)})")
+    f = getattr(spec, factor)
+    if not (math.isfinite(f) and f > 0):
+        raise ValueError(f"{spec.device_id}: {factor} must be a finite number > 0 (got {f})")
+    if spec.memory_mib < 0:
+        raise ValueError(f"{spec.device_id}: memory_mib must be >= 0 (got {spec.memory_mib})")
+    if lsu_of_device(spec) < 1:
+        raise ValueError(f"{spec.device_id}: physical LSU is 0 ({unit} {getattr(spec, unit)} x {factor} {f})")
+
+
 @dataclass
 class LSUAllocation:
     workload: str
@@ -61,6 +80,8 @@ class LSURegistry:
 
     # ----------------------------------------------------------------- 등록
     def register(self, spec: DeviceSpec) -> int:
+        """장치를 등록하고 등록 LSU를 돌려준다. 사양이 잘못되었으면 등록하지 않고 ValueError 를 낸다."""
+        check_spec(spec)
         phys = lsu_of_device(spec)
         reg = int(math.floor(phys * self.overcommit))
         self.devices[spec.device_id] = spec

@@ -111,3 +111,20 @@ def test_lsu_manifest_output(tmp_path, capsys):
         main(["slice", str(f), "--manifest"])
     with pytest.raises(SystemExit):
         main(["lsu", str(f), "--manifest", "--domain", "Bad_Domain"])
+
+
+@pytest.mark.parametrize("device, message", [
+    ({"id": "gpu0", "kind": "gpu", "sm_count": 10}, "장치 이름 중복: gpu0 (devices[0]에서 이미 사용)"),
+    ({"id": "x", "kind": "fpga"}, "unknown device kind: fpga"),
+    ({"id": "gpu1", "kind": "gpu", "sm_count": 0}, "sm_count must be > 0 (got 0)"),
+    ({"id": "gpu1", "kind": "gpu", "sm_count": "many"}, "many"),
+    ({"kind": "gpu", "sm_count": 10}, "필수 키 없음: id"),
+    ("gpu1", "devices[1]"),
+])
+def test_lsu_device_error_reports_position(tmp_path, capsys, device, message):
+    f = tmp_path / "in.json"
+    f.write_text(json.dumps({"devices": [{"id": "gpu0", "kind": "gpu", "sm_count": 178}, device]}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main(["lsu", str(f)])
+    err = capsys.readouterr().err
+    assert "devices[1]: " in err and message in err
